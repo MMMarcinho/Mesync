@@ -12,17 +12,23 @@ pub struct Config {
     pub poll_interval: u64,
     pub sent_ttl: u64,
     pub http_timeout: u64,
+    pub max_message_size: u64,
+    pub max_queue_depth: usize,
+    pub message_ttl_secs: u64,
+    pub auth_token: Option<String>,
 }
 
-/// Subset of Config that can be written to {base_dir}/config.toml.
-/// All fields are optional — missing keys fall back to env vars then defaults.
 #[derive(Deserialize, Default)]
 struct ConfigFile {
-    server_url:    Option<String>,
-    host_id:       Option<String>,
-    poll_interval: Option<u64>,
-    sent_ttl:      Option<u64>,
-    http_timeout:  Option<u64>,
+    server_url:       Option<String>,
+    host_id:          Option<String>,
+    poll_interval:    Option<u64>,
+    sent_ttl:         Option<u64>,
+    http_timeout:     Option<u64>,
+    max_message_size: Option<u64>,
+    max_queue_depth:  Option<usize>,
+    message_ttl_secs: Option<u64>,
+    auth_token:       Option<String>,
 }
 
 impl Config {
@@ -38,25 +44,32 @@ impl Config {
 
         let file = load_file(&base_dir);
 
-        let host_default = fs::read_to_string("/proc/sys/kernel/hostname")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "localhost".to_string());
-
         Self {
             base_dir,
-            server_url:    str_val("MESYNC_SERVER_URL",    file.server_url,    "http://localhost:8080"),
-            host_id:       str_val("MESYNC_HOST_ID",       file.host_id,       &host_default),
-            poll_interval: u64_val("MESYNC_POLL_INTERVAL", file.poll_interval, 5),
-            sent_ttl:      u64_val("MESYNC_SENT_TTL",      file.sent_ttl,      86400),
-            http_timeout:  u64_val("MESYNC_HTTP_TIMEOUT",  file.http_timeout,  10),
+            server_url:       str_val("MESYNC_SERVER_URL",    file.server_url,    "http://localhost:8080"),
+            host_id:          str_val("MESYNC_HOST_ID",       file.host_id,       &system_hostname()),
+            poll_interval:    u64_val("MESYNC_POLL_INTERVAL", file.poll_interval, 5),
+            sent_ttl:         u64_val("MESYNC_SENT_TTL",      file.sent_ttl,      86400),
+            http_timeout:     u64_val("MESYNC_HTTP_TIMEOUT",  file.http_timeout,  10),
+            max_message_size: u64_val("MESYNC_MAX_MSG_SIZE",  file.max_message_size, 1_048_576),
+            message_ttl_secs: u64_val("MESYNC_MSG_TTL",       file.message_ttl_secs, 3600),
+            max_queue_depth:  env::var("MESYNC_MAX_QUEUE_DEPTH")
+                                  .ok().and_then(|v| v.parse().ok())
+                                  .or(file.max_queue_depth)
+                                  .unwrap_or(10_000),
+            auth_token: env::var("MESYNC_AUTH_TOKEN").ok()
+                            .filter(|s| !s.is_empty())
+                            .or(file.auth_token.filter(|s| !s.is_empty())),
         }
     }
 
-    pub fn outbox_dir(&self) -> PathBuf { self.base_dir.join("outbox") }
-    pub fn inbox_dir(&self)  -> PathBuf { self.base_dir.join("inbox") }
-    pub fn sent_dir(&self)   -> PathBuf { self.base_dir.join("sent") }
-    pub fn failed_dir(&self) -> PathBuf { self.base_dir.join("failed") }
-    pub fn hooks_dir(&self)  -> PathBuf { self.base_dir.join("hooks") }
+    pub fn outbox_dir(&self)     -> PathBuf { self.base_dir.join("outbox") }
+    pub fn inbox_dir(&self)      -> PathBuf { self.base_dir.join("inbox") }
+    pub fn sent_dir(&self)       -> PathBuf { self.base_dir.join("sent") }
+    pub fn failed_dir(&self)     -> PathBuf { self.base_dir.join("failed") }
+    pub fn hooks_dir(&self)      -> PathBuf { self.base_dir.join("hooks") }
+    pub fn processing_dir(&self) -> PathBuf { self.base_dir.join("processing") }
+    pub fn hub_data_dir(&self)   -> PathBuf { self.base_dir.join("hub_data") }
 
     pub fn ensure_dirs(&self) -> Result<()> {
         for dir in [
@@ -65,11 +78,18 @@ impl Config {
             self.sent_dir(),
             self.failed_dir(),
             self.hooks_dir(),
+            self.processing_dir(),
         ] {
             fs::create_dir_all(dir)?;
         }
         Ok(())
     }
+}
+
+fn system_hostname() -> String {
+    hostname::get()
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "localhost".to_string())
 }
 
 fn load_file(base_dir: &Path) -> ConfigFile {

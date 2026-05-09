@@ -1,6 +1,7 @@
 use std::fs;
 
 use clap::{Parser, Subcommand};
+use hostname;
 use serde_json::Value;
 
 mod cleaner;
@@ -71,7 +72,19 @@ fn main() {
     match cli.cmd {
         Cmd::Start => daemon::run(config),
 
-        Cmd::Serve { host, port } => server::run_server(&host, port),
+        Cmd::Serve { host, port } => {
+            config.ensure_dirs().expect("failed to create dirs");
+            server::run_server(
+                &host, port,
+                &config.hub_data_dir(),
+                server::ServerCfg {
+                    max_msg_size:    config.max_message_size,
+                    max_queue_depth: config.max_queue_depth,
+                    auth_token:      config.auth_token.clone(),
+                    message_ttl:     config.message_ttl_secs,
+                },
+            );
+        }
 
         Cmd::Send { msg_type, source, target, priority, payload } => {
             config.ensure_dirs().expect("failed to create dirs");
@@ -163,7 +176,7 @@ fn folder_path(config: &Config, folder: &str) -> std::path::PathBuf {
 }
 
 fn default_hostname() -> String {
-    fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
+    hostname::get()
+        .map(|h| h.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "localhost".to_string())
 }

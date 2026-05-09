@@ -44,12 +44,16 @@ mod tests {
 
     fn setup(base: &std::path::Path, ttl: u64) -> Config {
         let c = Config {
-            base_dir: base.to_path_buf(),
-            server_url: String::new(),
-            host_id: String::new(),
-            poll_interval: 5,
-            sent_ttl: ttl,
-            http_timeout: 10,
+            base_dir:         base.to_path_buf(),
+            server_url:       String::new(),
+            host_id:          String::new(),
+            poll_interval:    5,
+            sent_ttl:         ttl,
+            http_timeout:     10,
+            max_message_size: 1_048_576,
+            max_queue_depth:  10_000,
+            message_ttl_secs: 3600,
+            auth_token:       None,
         };
         c.ensure_dirs().unwrap();
         c

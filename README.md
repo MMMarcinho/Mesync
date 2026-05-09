@@ -1,1 +1,108 @@
-# Mesync
+# mesync
+
+Lightweight, filesystem-native cross-machine message sync daemon.
+
+No Redis. No RabbitMQ. Just files and HTTP.
+
+## How it works
+
+Each machine runs a daemon that polls every 5 seconds:
+
+1. **Outbox scan** — JSON files in `~/.daemon/outbox/` are sent to the hub server, then archived to `sent/` (or `failed/` on error).
+2. **Inbox pull** — New messages from the server are written to `~/.daemon/inbox/` and a matching hook script is executed if present.
+3. **Cleanup** — Expired files in `sent/` are removed automatically.
+
+```
+~/.daemon/
+├── outbox/   # local → server (pending)
+├── inbox/    # server → local (received)
+├── sent/     # archived successful sends
+├── failed/   # failed sends (retry manually)
+└── hooks/    # executable scripts triggered on inbox messages
+```
+
+## Install
+
+```bash
+pip install .
+```
+
+## Quick start
+
+**On the hub machine:**
+
+```bash
+mesync serve                        # default: 0.0.0.0:8080
+mesync serve --host 0.0.0.0 --port 9000
+```
+
+**On each client machine:**
+
+```bash
+export MESYNC_SERVER_URL=http://hub:8080
+mesync start                        # runs in foreground; use systemd/screen for bg
+```
+
+**Send a message from any script:**
+
+```bash
+mesync send task.event --payload '{"job": "build", "repo": "myapp"}'
+mesync send notify.alert --priority high --target host-b --payload '{"msg": "disk full"}'
+```
+
+**Inspect queues:**
+
+```bash
+mesync list outbox
+mesync list inbox
+mesync list failed
+mesync retry          # re-queue failed messages
+mesync flush sent     # clear sent archive
+```
+
+## Message format
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "type": "task.event",
+  "source": "hostname",
+  "target": null,
+  "priority": "normal",
+  "created_at": "2024-01-15T10:30:00.123456+00:00",
+  "payload": {}
+}
+```
+
+| Field | Values | Notes |
+|-------|--------|-------|
+| `priority` | `high` / `normal` / `low` | Controls send order within a poll cycle |
+| `target` | hostname or `null` | `null` broadcasts to all registered hosts |
+
+## Hook execution
+
+Place an executable file at `~/.daemon/hooks/<message.type>`. It receives the full message JSON on stdin:
+
+```bash
+#!/bin/bash
+# ~/.daemon/hooks/task.event
+msg=$(cat)
+echo "$msg" | jq .payload | my-worker
+```
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MESYNC_SERVER_URL` | `http://localhost:8080` | Hub server URL |
+| `MESYNC_HOST_ID` | system hostname | Identity for message routing |
+| `MESYNC_BASE_DIR` | `~/.daemon` | Root directory for all queues |
+| `MESYNC_POLL_INTERVAL` | `5` | Seconds between daemon ticks |
+| `MESYNC_SENT_TTL` | `86400` | Seconds before sent files are purged |
+
+## Design notes
+
+- **Atomic writes** — messages are written via `rename(2)` so no partial files are ever visible.
+- **Idempotent delivery** — UUID per message; inbox rejects duplicates before ack'ing.
+- **Ordered delivery** — files named `YYYYMMDDTHHmmss_<uuid>.json` for natural sort order.
+- **Zero dependencies** — standard library only; no external packages required.

@@ -1,0 +1,24 @@
+[package]
+name = "mesync"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight, filesystem-native cross-machine message sync daemon"
+
+[[bin]]
+name = "mesync"
+path = "src/main.rs"
+
+[dependencies]
+anyhow     = "1"
+chrono     = "0.4"
+clap       = { version = "4", features = ["derive"] }
+ctrlc      = { version = "3", features = ["termination"] }
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http  = "0.12"
+ureq       = { version = "2", features = ["json"] }
+uuid       = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+filetime = "0.2"
+tempfile = "3"

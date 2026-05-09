@@ -23,9 +23,10 @@ pub fn scan_and_send(config: &Config) -> Result<(usize, usize)> {
             .then_with(|| a.1.created_at.cmp(&b.1.created_at))
     });
 
+    let timeout = Duration::from_secs(config.http_timeout);
     let (mut sent, mut failed) = (0, 0);
     for (path, msg) in messages {
-        if send_to_server(&msg, &config.server_url, config.http_timeout) {
+        if send_to_server(&msg, &config.server_url, timeout, config.auth_token.as_deref()) {
             fs::rename(&path, config.sent_dir().join(msg.timestamp_filename()))?;
             sent += 1;
         } else {
@@ -37,16 +38,21 @@ pub fn scan_and_send(config: &Config) -> Result<(usize, usize)> {
     Ok((sent, failed))
 }
 
-fn send_to_server(msg: &Message, server_url: &str, timeout: u64) -> bool {
-    match ureq::post(&format!("{}/messages", server_url))
-        .timeout(Duration::from_secs(timeout))
-        .send_json(msg)
-    {
+fn send_to_server(msg: &Message, server_url: &str, timeout: Duration, token: Option<&str>) -> bool {
+    let req = with_auth(
+        ureq::post(&format!("{}/messages", server_url)).timeout(timeout),
+        token,
+    );
+    match req.send_json(msg) {
         Ok(_) => true,
-        Err(e) => {
-            eprintln!("send failed for {}: {}", msg.id, e);
-            false
-        }
+        Err(e) => { eprintln!("send failed for {}: {}", msg.id, e); false }
+    }
+}
+
+fn with_auth(req: ureq::Request, token: Option<&str>) -> ureq::Request {
+    match token {
+        Some(t) => req.set("Authorization", &format!("Bearer {}", t)),
+        None    => req,
     }
 }
 
@@ -58,12 +64,16 @@ mod tests {
 
     fn setup(base: &std::path::Path) -> Config {
         let c = Config {
-            base_dir: base.to_path_buf(),
-            server_url: "http://127.0.0.1:19999".to_string(),
-            host_id: "test".to_string(),
-            poll_interval: 5,
-            sent_ttl: 3600,
-            http_timeout: 10,
+            base_dir:         base.to_path_buf(),
+            server_url:       "http://127.0.0.1:19999".to_string(),
+            host_id:          "test".to_string(),
+            poll_interval:    5,
+            sent_ttl:         3600,
+            http_timeout:     10,
+            max_message_size: 1_048_576,
+            max_queue_depth:  10_000,
+            message_ttl_secs: 3600,
+            auth_token:       None,
         };
         c.ensure_dirs().unwrap();
         c
@@ -79,8 +89,7 @@ mod tests {
     #[test]
     fn empty_outbox_returns_zeros() {
         let dir = tempdir().unwrap();
-        let cfg = setup(dir.path());
-        assert_eq!(scan_and_send(&cfg).unwrap(), (0, 0));
+        assert_eq!(scan_and_send(&setup(dir.path())).unwrap(), (0, 0));
     }
 
     #[test]
@@ -88,26 +97,17 @@ mod tests {
         let dir = tempdir().unwrap();
         let cfg = setup(dir.path());
         fs::write(cfg.outbox_dir().join("bad.json"), b"not json").unwrap();
-        let (sent, _failed) = scan_and_send(&cfg).unwrap();
-        assert_eq!(sent, 0);
+        assert_eq!(scan_and_send(&cfg).unwrap().0, 0);
     }
 
     #[test]
     fn priority_ordering_high_before_low() {
-        // Verify the sort key: high(0) < normal(1) < low(2)
         let dir = tempdir().unwrap();
         let cfg = setup(dir.path());
-        // Writing low first ensures file-system order would be wrong without sort
         let (_, low)  = queue(&cfg, "low");
         let (_, high) = queue(&cfg, "high");
-
-        let mut collected = vec![low, high];
-        collected.sort_by(|a, b| {
-            a.priority_order()
-                .cmp(&b.priority_order())
-                .then_with(|| a.created_at.cmp(&b.created_at))
-        });
-        assert_eq!(collected[0].priority, "high");
-        assert_eq!(collected[1].priority, "low");
+        let mut msgs = vec![low, high];
+        msgs.sort_by(|a, b| a.priority_order().cmp(&b.priority_order()));
+        assert_eq!(msgs[0].priority, "high");
     }
 }

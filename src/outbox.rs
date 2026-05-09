@@ -1,4 +1,5 @@
 use std::fs;
+use std::time::Duration;
 
 use anyhow::Result;
 
@@ -24,7 +25,7 @@ pub fn scan_and_send(config: &Config) -> Result<(usize, usize)> {
 
     let (mut sent, mut failed) = (0, 0);
     for (path, msg) in messages {
-        if send_to_server(&msg, &config.server_url) {
+        if send_to_server(&msg, &config.server_url, config.http_timeout) {
             fs::rename(&path, config.sent_dir().join(msg.timestamp_filename()))?;
             sent += 1;
         } else {
@@ -36,9 +37,11 @@ pub fn scan_and_send(config: &Config) -> Result<(usize, usize)> {
     Ok((sent, failed))
 }
 
-fn send_to_server(msg: &Message, server_url: &str) -> bool {
-    // ureq 2.x: Ok(_) = 2xx, Err(_) = non-2xx or transport error
-    match ureq::post(&format!("{}/messages", server_url)).send_json(msg) {
+fn send_to_server(msg: &Message, server_url: &str, timeout: u64) -> bool {
+    match ureq::post(&format!("{}/messages", server_url))
+        .timeout(Duration::from_secs(timeout))
+        .send_json(msg)
+    {
         Ok(_) => true,
         Err(e) => {
             eprintln!("send failed for {}: {}", msg.id, e);
@@ -60,6 +63,7 @@ mod tests {
             host_id: "test".to_string(),
             poll_interval: 5,
             sent_ttl: 3600,
+            http_timeout: 10,
         };
         c.ensure_dirs().unwrap();
         c

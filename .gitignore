@@ -1,6 +1,8 @@
+# Rust
+target/
+
+# Python (leftover from initial impl)
 __pycache__/
 *.pyc
 *.egg-info/
-dist/
-build/
 .pytest_cache/

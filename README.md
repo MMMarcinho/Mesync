@@ -4,9 +4,39 @@ Lightweight, filesystem-native cross-machine message sync daemon.
 
 No Redis. No RabbitMQ. Just files and HTTP. Single static binary.
 
-## How it works
+## Architecture
 
-Each machine runs a daemon that polls every 5 seconds:
+A single machine can run both roles simultaneously — the hub and its own client share the same process boundary cleanly:
+
+```
+                        ┌──────────────────────────────────┐
+                        │             Machine 1             │
+                        │                                   │
+                        │   ┌─────────────┐ ┌───────────┐  │
+                        │   │  Hub server │ │  Daemon   │  │
+                        │   │ (mesync     │◄►│ (mesync   │  │
+                        │   │  serve)     │ │  start)   │  │
+                        │   └──────┬──────┘ └───────────┘  │
+                        └──────────┼───────────────────────┘
+                                   │
+                   ┌───────────────┼───────────────┐
+                   ▼                               ▼
+        ┌──────────────────┐           ┌──────────────────┐
+        │    Machine 2     │           │    Machine 3     │
+        │  (mesync start)  │           │  (mesync start)  │
+        └──────────────────┘           └──────────────────┘
+```
+
+**How it works:**
+- Machine 1 runs `mesync serve` (hub) and `mesync start` (client) at the same time
+- Machine 1's client points `MESYNC_SERVER_URL` at `http://localhost:8080` — it syncs with its own hub
+- Machines 2 and 3 point at Machine 1's hub IP and sync the same way
+- A broadcast from any machine reaches all others except itself
+- A targeted message (`--target machine-2`) goes only to that host
+
+## How the daemon works
+
+Each client machine polls every 5 seconds:
 
 1. **Outbox scan** — JSON files in `~/.daemon/outbox/` are sent to the hub server, then archived to `sent/` (or `failed/` on error).
 2. **Inbox pull** — New messages from the server are written to `~/.daemon/inbox/` and a matching hook script is executed if present.
@@ -32,25 +62,29 @@ sudo cp target/release/mesync /usr/local/bin/
 
 ## Quick start
 
-**On the hub machine:**
+**On the hub machine (Machine 1):**
 
 ```bash
-mesync serve                        # default: 0.0.0.0:8080
-mesync serve --host 0.0.0.0 --port 9000
+# Start the hub server in the background
+mesync serve &
+
+# Start the daemon (connects to the local hub)
+export MESYNC_SERVER_URL=http://localhost:8080
+mesync start
 ```
 
-**On each client machine:**
+**On each additional client machine (Machine 2, 3 ...):**
 
 ```bash
-export MESYNC_SERVER_URL=http://hub:8080
-mesync start                        # runs in foreground; use systemd/screen for bg
+export MESYNC_SERVER_URL=http://machine1:8080
+mesync start
 ```
 
 **Send a message from any script:**
 
 ```bash
 mesync send task.event --payload '{"job": "build", "repo": "myapp"}'
-mesync send notify.alert --priority high --target host-b --payload '{"msg": "disk full"}'
+mesync send notify.alert --priority high --target machine-2 --payload '{"msg": "disk full"}'
 ```
 
 **Inspect queues:**

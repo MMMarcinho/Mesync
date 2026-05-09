@@ -49,6 +49,7 @@ mod tests {
             host_id: String::new(),
             poll_interval: 5,
             sent_ttl: ttl,
+            http_timeout: 10,
         };
         c.ensure_dirs().unwrap();
         c

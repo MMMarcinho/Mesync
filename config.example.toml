@@ -1,0 +1,20 @@
+# mesync configuration file
+# Copy to ~/.daemon/config.toml and uncomment the lines you want to change.
+# Environment variables take precedence over values set here.
+
+# Hub server URL
+# server_url = "http://localhost:8080"
+
+# Hostname used to identify this machine in message routing.
+# Defaults to the system hostname.
+# host_id = "my-machine"
+
+# Seconds between daemon poll cycles.
+# poll_interval = 5
+
+# How long to keep files in sent/ before deleting them, in seconds.
+# 3600 = 1 hour, 86400 = 24 hours (default)
+# sent_ttl = 86400
+
+# Timeout for outbound HTTP requests (send, pull, ack), in seconds.
+# http_timeout = 10

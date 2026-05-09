@@ -2,7 +2,7 @@
 
 Lightweight, filesystem-native cross-machine message sync daemon.
 
-No Redis. No RabbitMQ. Just files and HTTP.
+No Redis. No RabbitMQ. Just files and HTTP. Single static binary.
 
 ## How it works
 
@@ -14,17 +14,20 @@ Each machine runs a daemon that polls every 5 seconds:
 
 ```
 ~/.daemon/
-├── outbox/   # local → server (pending)
-├── inbox/    # server → local (received)
-├── sent/     # archived successful sends
-├── failed/   # failed sends (retry manually)
-└── hooks/    # executable scripts triggered on inbox messages
+├── config.toml   # optional configuration file
+├── outbox/       # local → server (pending)
+├── inbox/        # server → local (received)
+├── sent/         # archived successful sends
+├── failed/       # failed sends (retry manually)
+└── hooks/        # executable scripts triggered on inbox messages
 ```
 
 ## Install
 
 ```bash
-pip install .
+cargo build --release
+# binary at ./target/release/mesync
+sudo cp target/release/mesync /usr/local/bin/
 ```
 
 ## Quick start
@@ -60,6 +63,46 @@ mesync retry          # re-queue failed messages
 mesync flush sent     # clear sent archive
 ```
 
+## Configuration
+
+Settings are resolved in this order (highest priority first):
+
+1. Environment variable
+2. `~/.daemon/config.toml`
+3. Built-in default
+
+### config.toml
+
+Place at `~/.daemon/config.toml` (or `$MESYNC_BASE_DIR/config.toml`):
+
+```toml
+# Hub server to connect to
+server_url = "http://hub.internal:8080"
+
+# Override the hostname used for message routing
+# host_id = "my-machine"
+
+# Seconds between daemon poll cycles (default: 5)
+poll_interval = 10
+
+# How long before sent/ files are deleted, in seconds (default: 86400 = 24h)
+sent_ttl = 3600
+
+# HTTP request timeout in seconds for send/pull/ack calls (default: 10)
+http_timeout = 15
+```
+
+### Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MESYNC_SERVER_URL` | `http://localhost:8080` | Hub server URL |
+| `MESYNC_HOST_ID` | system hostname | Identity for message routing |
+| `MESYNC_BASE_DIR` | `~/.daemon` | Root directory for queues and config |
+| `MESYNC_POLL_INTERVAL` | `5` | Seconds between daemon ticks |
+| `MESYNC_SENT_TTL` | `86400` | Seconds before sent files are purged |
+| `MESYNC_HTTP_TIMEOUT` | `10` | HTTP request timeout in seconds |
+
 ## Message format
 
 ```json
@@ -90,19 +133,9 @@ msg=$(cat)
 echo "$msg" | jq .payload | my-worker
 ```
 
-## Environment variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MESYNC_SERVER_URL` | `http://localhost:8080` | Hub server URL |
-| `MESYNC_HOST_ID` | system hostname | Identity for message routing |
-| `MESYNC_BASE_DIR` | `~/.daemon` | Root directory for all queues |
-| `MESYNC_POLL_INTERVAL` | `5` | Seconds between daemon ticks |
-| `MESYNC_SENT_TTL` | `86400` | Seconds before sent files are purged |
-
 ## Design notes
 
 - **Atomic writes** — messages are written via `rename(2)` so no partial files are ever visible.
 - **Idempotent delivery** — UUID per message; inbox rejects duplicates before ack'ing.
 - **Ordered delivery** — files named `YYYYMMDDTHHmmss_<uuid>.json` for natural sort order.
-- **Zero dependencies** — standard library only; no external packages required.
+- **Single binary** — `cargo build --release` produces one self-contained executable.
